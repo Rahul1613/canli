@@ -29,6 +29,9 @@ const PORT = Number(process.env.PORT) || 3000;
 const ADMIN_KEY = process.env.ADMIN_KEY || 'nexacraft-admin';
 const SUPABASE_URL = (process.env.SUPABASE_URL || '').replace(/\/+$/, '');
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+const NOTIFY_EMAIL = process.env.NOTIFY_EMAIL || 'sisoderahul643@gmail.com';
+const NOTIFY_CC = process.env.NOTIFY_CC || 'harshinde239@gmail.com';
+const WEB3FORMS_KEY = process.env.WEB3FORMS_KEY || '';
 const USE_SUPABASE = Boolean(
   SUPABASE_URL &&
     SUPABASE_KEY &&
@@ -313,6 +316,84 @@ function isAdminAuthorized(req, urlObj) {
   return headerKey === ADMIN_KEY || queryKey === ADMIN_KEY;
 }
 
+function sendHttpsJson(targetUrl, payload, extraHeaders = {}) {
+  const urlObj = new URL(targetUrl);
+  const body = JSON.stringify(payload);
+  return new Promise((resolve, reject) => {
+    const req = https.request(
+      urlObj,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'Content-Length': Buffer.byteLength(body),
+          ...extraHeaders
+        },
+        ca: SUPABASE_CA
+      },
+      (res) => {
+        let text = '';
+        res.on('data', (chunk) => (text += chunk));
+        res.on('end', () => resolve({ status: res.statusCode, body: text }));
+      }
+    );
+    req.on('error', reject);
+    req.write(body);
+    req.end();
+  });
+}
+
+async function sendEmailNotification(record) {
+  if (!NOTIFY_EMAIL) return;
+  const subject = `[CANLI ${record.id}] New ${record.type.toUpperCase()}: ${record.name}`;
+  const message = [
+    `Reference ID: ${record.id}`,
+    `Type: ${record.type}`,
+    `Name: ${record.name}`,
+    `WhatsApp / Phone: ${record.phone}`,
+    `Email: ${record.email}`,
+    `Selection: ${record.selection || '—'}`,
+    record.domain ? `Domain: ${record.domain}` : '',
+    record.referralCode ? `Generated Partner Code: ${record.referralCode}` : '',
+    record.referredBy ? `Referred By: ${record.referredBy}` : '',
+    record.notes ? `Notes: ${record.notes}` : ''
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  try {
+    if (WEB3FORMS_KEY) {
+      await sendHttpsJson('https://api.web3forms.com/submit', {
+        access_key: WEB3FORMS_KEY,
+        subject,
+        from_name: 'CANLI Website',
+        name: record.name,
+        email: record.email,
+        message
+      });
+    } else {
+      await sendHttpsJson(`https://formsubmit.co/ajax/${encodeURIComponent(NOTIFY_EMAIL)}`, {
+        _subject: subject,
+        _cc: NOTIFY_CC,
+        _template: 'table',
+        _captcha: 'false',
+        Reference: record.id,
+        Type: record.type,
+        Name: record.name,
+        Phone: record.phone,
+        Email: record.email,
+        Selection: record.selection || '—',
+        Domain: record.domain || '—',
+        ReferredBy: record.referredBy || '—',
+        Notes: record.notes || '—'
+      });
+    }
+  } catch (err) {
+    console.error('Email notification error:', err.message);
+  }
+}
+
 const server = http.createServer(async (req, res) => {
   const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   const pathname = urlObj.pathname;
@@ -362,6 +443,7 @@ const server = http.createServer(async (req, res) => {
       };
 
       const saved = await store.createInquiry(record);
+      sendEmailNotification(saved);
       return sendJson(res, 201, { ok: true, inquiry: saved });
     } catch (err) {
       return sendJson(res, 500, { error: err.message || 'Server error' });
