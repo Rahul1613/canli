@@ -32,6 +32,8 @@ const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 const NOTIFY_EMAIL = process.env.NOTIFY_EMAIL || 'sisoderahul643@gmail.com';
 const NOTIFY_CC = process.env.NOTIFY_CC || 'harshinde239@gmail.com';
 const WEB3FORMS_KEY = process.env.WEB3FORMS_KEY || '';
+const GMAIL_USER = process.env.GMAIL_USER || '';
+const GMAIL_APP_PASSWORD = process.env.GMAIL_APP_PASSWORD || '';
 const USE_SUPABASE = Boolean(
   SUPABASE_URL &&
     SUPABASE_KEY &&
@@ -344,6 +346,85 @@ function sendHttpsJson(targetUrl, payload, extraHeaders = {}) {
   });
 }
 
+function sendGmailSmtp({ user, pass, to, cc, subject, text }) {
+  return new Promise((resolve, reject) => {
+    const socket = tls.connect(465, 'smtp.gmail.com', { ca: SUPABASE_CA }, () => {});
+    let step = 0;
+    let buf = '';
+
+    function sendLine(line) {
+      socket.write(line + '\r\n');
+    }
+
+    socket.on('data', (chunk) => {
+      buf += chunk.toString();
+      if (!buf.includes('\r\n')) return;
+      const lines = buf.split('\r\n');
+      buf = lines.pop();
+      for (const line of lines) {
+        if (!line || /^\d{3}-/.test(line)) continue;
+        const code = parseInt(line.slice(0, 3), 10);
+        if (code >= 400) {
+          socket.destroy();
+          return reject(new Error(`SMTP error: ${line}`));
+        }
+        if (step === 0 && code === 220) {
+          step = 1;
+          sendLine('EHLO canli.local');
+        } else if (step === 1 && code === 250) {
+          step = 2;
+          sendLine('AUTH LOGIN');
+        } else if (step === 2 && code === 334) {
+          step = 3;
+          sendLine(Buffer.from(user).toString('base64'));
+        } else if (step === 3 && code === 334) {
+          step = 4;
+          sendLine(Buffer.from(pass.replace(/\s+/g, '')).toString('base64'));
+        } else if (step === 4 && code === 235) {
+          step = 5;
+          sendLine(`MAIL FROM:<${user}>`);
+        } else if (step === 5 && code === 250) {
+          step = 6;
+          sendLine(`RCPT TO:<${to}>`);
+        } else if (step === 6 && code === 250) {
+          if (cc) {
+            step = 7;
+            sendLine(`RCPT TO:<${cc}>`);
+          } else {
+            step = 8;
+            sendLine('DATA');
+          }
+        } else if (step === 7 && code === 250) {
+          step = 8;
+          sendLine('DATA');
+        } else if (step === 8 && code === 354) {
+          step = 9;
+          const headers = [
+            `From: CANLI Website <${user}>`,
+            `To: ${to}`,
+            cc ? `Cc: ${cc}` : null,
+            `Subject: ${subject}`,
+            'Content-Type: text/plain; charset=UTF-8',
+            '',
+            text.replace(/\r?\n\./g, '\r\n..'),
+            '.'
+          ]
+            .filter((l) => l !== null)
+            .join('\r\n');
+          sendLine(headers);
+        } else if (step === 9 && code === 250) {
+          step = 10;
+          sendLine('QUIT');
+          socket.end();
+          resolve();
+        }
+      }
+    });
+
+    socket.on('error', reject);
+  });
+}
+
 async function sendEmailNotification(record) {
   if (!NOTIFY_EMAIL) return;
   const subject = `[CANLI ${record.id}] New ${record.type.toUpperCase()}: ${record.name}`;
@@ -363,8 +444,18 @@ async function sendEmailNotification(record) {
     .join('\n');
 
   try {
-    if (WEB3FORMS_KEY) {
-      await sendHttpsJson('https://api.web3forms.com/submit', {
+    if (GMAIL_USER && GMAIL_APP_PASSWORD) {
+      await sendGmailSmtp({
+        user: GMAIL_USER,
+        pass: GMAIL_APP_PASSWORD,
+        to: NOTIFY_EMAIL,
+        cc: NOTIFY_CC,
+        subject,
+        text: message
+      });
+      console.log(`Email sent via Gmail SMTP for ${record.id}`);
+    } else if (WEB3FORMS_KEY) {
+      const resp = await sendHttpsJson('https://api.web3forms.com/submit', {
         access_key: WEB3FORMS_KEY,
         subject,
         from_name: 'CANLI Website',
@@ -372,22 +463,11 @@ async function sendEmailNotification(record) {
         email: record.email,
         message
       });
+      console.log(`Email sent via Web3Forms for ${record.id}:`, resp.status);
     } else {
-      await sendHttpsJson(`https://formsubmit.co/ajax/${encodeURIComponent(NOTIFY_EMAIL)}`, {
-        _subject: subject,
-        _cc: NOTIFY_CC,
-        _template: 'table',
-        _captcha: 'false',
-        Reference: record.id,
-        Type: record.type,
-        Name: record.name,
-        Phone: record.phone,
-        Email: record.email,
-        Selection: record.selection || '—',
-        Domain: record.domain || '—',
-        ReferredBy: record.referredBy || '—',
-        Notes: record.notes || '—'
-      });
+      console.log(
+        `Email skipped for ${record.id}: set GMAIL_USER + GMAIL_APP_PASSWORD or WEB3FORMS_KEY in .env`
+      );
     }
   } catch (err) {
     console.error('Email notification error:', err.message);
