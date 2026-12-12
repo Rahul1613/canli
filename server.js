@@ -503,7 +503,7 @@ const server = http.createServer(async (req, res) => {
   <url>
     <loc>${baseUrl}/internships.html</loc>
     <lastmod>${today}</lastmod>
-    <changefreq>weekly</lastmod>
+    <changefreq>weekly</changefreq>
     <priority>0.9</priority>
   </url>
 </urlset>`);
