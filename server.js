@@ -1,4 +1,6 @@
 const http = require('http');
+const https = require('https');
+const tls = require('tls');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -95,7 +97,15 @@ function mapRowToInquiry(row) {
   };
 }
 
-async function supabaseFetch(endpoint, options = {}) {
+const SUPABASE_CA = (() => {
+  const certs = [...tls.rootCertificates];
+  if (fs.existsSync('/etc/ssl/cert.pem')) {
+    certs.push(fs.readFileSync('/etc/ssl/cert.pem', 'utf8'));
+  }
+  return certs;
+})();
+
+function supabaseFetch(endpoint, options = {}) {
   const authHeaders = {
     apikey: SUPABASE_KEY,
     'Content-Type': 'application/json'
@@ -103,25 +113,46 @@ async function supabaseFetch(endpoint, options = {}) {
   if (SUPABASE_KEY.startsWith('eyJ')) {
     authHeaders.Authorization = `Bearer ${SUPABASE_KEY}`;
   }
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/${endpoint}`, {
-    ...options,
-    headers: {
-      ...authHeaders,
-      ...(options.headers || {})
+  const targetUrl = new URL(`${SUPABASE_URL}/rest/v1/${endpoint}`);
+  const headers = {
+    ...authHeaders,
+    ...(options.headers || {})
+  };
+
+  return new Promise((resolve, reject) => {
+    const req = https.request(
+      targetUrl,
+      {
+        method: options.method || 'GET',
+        headers,
+        ca: SUPABASE_CA
+      },
+      (res) => {
+        let text = '';
+        res.on('data', (chunk) => (text += chunk));
+        res.on('end', () => {
+          let json = null;
+          try {
+            json = text ? JSON.parse(text) : null;
+          } catch {
+            json = null;
+          }
+          if (res.statusCode < 200 || res.statusCode >= 300) {
+            const msg =
+              (json && (json.message || json.error)) ||
+              `Supabase error (${res.statusCode})`;
+            return reject(new Error(msg));
+          }
+          resolve(json);
+        });
+      }
+    );
+    req.on('error', reject);
+    if (options.body) {
+      req.write(options.body);
     }
+    req.end();
   });
-  const text = await res.text();
-  let json = null;
-  try {
-    json = text ? JSON.parse(text) : null;
-  } catch {
-    json = null;
-  }
-  if (!res.ok) {
-    const msg = (json && (json.message || json.error)) || `Supabase error (${res.status})`;
-    throw new Error(msg);
-  }
-  return json;
 }
 
 // Storage Abstraction (Supabase or Local JSON)
