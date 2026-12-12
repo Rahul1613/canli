@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CANLI Admin — Apps, Websites, Internships &amp; 25% Partners</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #f6f9fc;
+      --surface: #ffffff;
+      --border: #e2e8f0;
+      --ink: #0a2540;
+      --muted: #425466;
+      --indigo: #635bff;
+      --green: #059669;
+      --green-soft: #ecfdf5;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Inter', sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.5;
+    }
+    .topbar {
+      background: #fff;
+      border-bottom: 1px solid var(--border);
+      padding: 14px 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .topbar h1 {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 1.15rem;
+    }
+    .topbar a {
+      color: var(--indigo);
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 0.9rem;
+    }
+    .wrap {
+      width: min(1180px, 94%);
+      margin: 28px auto;
+    }
+    .login-card {
+      max-width: 400px;
+      margin: 80px auto;
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 28px;
+      box-shadow: 0 10px 25px rgba(10,37,64,0.08);
+    }
+    .login-card h2 { font-size: 1.3rem; margin-bottom: 6px; }
+    .login-card p { font-size: 0.88rem; color: var(--muted); margin-bottom: 16px; }
+    input, select {
+      padding: 9px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-family: inherit;
+      font-size: 0.9rem;
+    }
+    .login-card input { width: 100%; margin-bottom: 12px; }
+    .btn {
+      padding: 9px 16px;
+      border-radius: 8px;
+      border: none;
+      background: var(--indigo);
+      color: #fff;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-sm { padding: 6px 10px; font-size: 0.8rem; }
+    .btn-danger { background: #ef4444; }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    .stat {
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+    }
+    .stat span { font-size: 0.82rem; color: var(--muted); }
+    .stat strong {
+      display: block;
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 1.65rem;
+      margin-top: 4px;
+    }
+    .filters {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 16px;
+      flex-wrap: wrap;
+    }
+    .filter-tab {
+      padding: 7px 14px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: #fff;
+      cursor: pointer;
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .filter-tab.active {
+      background: var(--indigo);
+      color: #fff;
+      border-color: var(--indigo);
+    }
+    .table-wrap {
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow-x: auto;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.86rem;
+    }
+    th, td {
+      padding: 12px 14px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }
+    th {
+      background: #f8fafc;
+      font-weight: 600;
+      color: var(--muted);
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .badge {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      text-transform: capitalize;
+    }
+    .badge.service { background: #dbeafe; color: #1d4ed8; }
+    .badge.internship { background: #e0e7ff; color: #4338ca; }
+    .badge.partner { background: var(--green-soft); color: var(--green); }
+    .deal-input { width: 100px; }
+    @media (max-width: 800px) {
+      .stats { grid-template-columns: repeat(2, 1fr); }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <h1>CANLI Admin Dashboard</h1>
+    <a href="/">← Back to Website</a>
+  </header>
+
+  <main class="wrap">
+    <!-- Login View -->
+    <div id="loginView" class="login-card">
+      <h2>Admin Sign In</h2>
+      <p>Enter your admin key to manage leads, internships, and 25% partner payouts.</p>
+      <input type="password" id="adminKeyInput" placeholder="Admin Key (default: nexacraft-admin)" />
+      <button class="btn" style="width:100%" onclick="loginAdmin()">Unlock Dashboard</button>
+      <p id="loginErr" style="color:#dc2626; margin-top:10px; display:none;"></p>
+    </div>
+
+    <!-- Dashboard View -->
+    <div id="dashView" style="display:none;">
+      <div class="stats">
+        <div class="stat"><span>Total Records</span><strong id="statTotal">0</strong></div>
+        <div class="stat"><span>Service Leads</span><strong id="statServices">0</strong></div>
+        <div class="stat"><span>Internships</span><strong id="statInterns">0</strong></div>
+        <div class="stat"><span>25% Partner Payouts</span><strong id="statPayouts" style="color:var(--green)">₹0</strong></div>
+      </div>
+
+      <div class="filters">
+        <button class="filter-tab active" onclick="setFilter('all', this)">All</button>
+        <button class="filter-tab" onclick="setFilter('service', this)">Services</button>
+        <button class="filter-tab" onclick="setFilter('internship', this)">Internships</button>
+        <button class="filter-tab" onclick="setFilter('partner', this)">25% Partners</button>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Type</th>
+              <th>Name &amp; Contact</th>
+              <th>Selection / Domain</th>
+              <th>Referral</th>
+              <th>Deal (₹)</th>
+              <th>25% Payout</th>
+              <th>Status</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody id="tableBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    let adminKey = localStorage.getItem('nexacraft_admin_key') || '';
+    let allRecords = [];
+    let activeFilter = 'all';
+
+    function formatINR(n) {
+      return '₹' + Number(n || 0).toLocaleString('en-IN');
+    }
+
+    async function loginAdmin() {
+      const input = document.getElementById('adminKeyInput');
+      const err = document.getElementById('loginErr');
+      const key = input.value.trim() || adminKey;
+      if (!key) return;
+
+      const res = await fetch('/api/inquiries', {
+        headers: { 'x-admin-key': key }
+      });
+      if (!res.ok) {
+        err.textContent = 'Invalid admin key.';
+        err.style.display = 'block';
+        return;
+      }
+
+      adminKey = key;
+      localStorage.setItem('nexacraft_admin_key', key);
+      const data = await res.json();
+      allRecords = data.inquiries || [];
+      document.getElementById('loginView').style.display = 'none';
+      document.getElementById('dashView').style.display = 'block';
+      renderDashboard();
+    }
+
+    function setFilter(type, btn) {
+      activeFilter = type;
+      document.querySelectorAll('.filter-tab').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      renderTable();
+    }
+
+    function renderDashboard() {
+      document.getElementById('statTotal').textContent = allRecords.length;
+      document.getElementById('statServices').textContent = allRecords.filter(r => r.type === 'service').length;
+      document.getElementById('statInterns').textContent = allRecords.filter(r => r.type === 'internship').length;
+      const payouts = allRecords.reduce((sum, r) => sum + (Number(r.commissionAmount) || 0), 0);
+      document.getElementById('statPayouts').textContent = formatINR(payouts);
+      renderTable();
+    }
+
+    function renderTable() {
+      const tbody = document.getElementById('tableBody');
+      const rows = activeFilter === 'all' ? allRecords : allRecords.filter(r => r.type === activeFilter);
+      tbody.innerHTML = rows.map(r => `
+        <tr>
+          <td><strong>${r.id}</strong></td>
+          <td><span class="badge ${r.type}">${r.type}</span></td>
+          <td>
+            <strong>${r.name}</strong><br/>
+            <span style="color:var(--muted)">${r.phone} • ${r.email}</span>
+          </td>
+          <td>
+            ${r.selection || '—'}
+            ${r.domain ? `<br/><small style="color:var(--muted)">Domain: ${r.domain}</small>` : ''}
+          </td>
+          <td>
+            ${r.referralCode ? `<strong>Code: ${r.referralCode}</strong>` : ''}
+            ${r.referredBy ? `<span>By: <strong>${r.referredBy}</strong></span>` : (!r.referralCode ? '—' : '')}
+          </td>
+          <td>
+            <input type="number" class="deal-input" value="${r.dealAmount || 0}" onchange="updateRecord('${r.id}', { dealAmount: this.value })" />
+          </td>
+          <td><strong style="color:var(--green)">${formatINR(r.commissionAmount)}</strong></td>
+          <td>
+            <select onchange="updateRecord('${r.id}', { status: this.value })">
+              ${['New', 'Contacted', 'Active', 'In Progress', 'Completed'].map(s => `<option value="${s}" ${r.status === s ? 'selected' : ''}>${s}</option>`).join('')}
+            </select>
+          </td>
+          <td>
+            <button class="btn btn-sm btn-danger" onclick="deleteRecord('${r.id}')">Delete</button>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    async function updateRecord(id, patch) {
+      const res = await fetch(`/api/inquiries/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', 'x-admin-key': adminKey },
+        body: JSON.stringify(patch)
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const idx = allRecords.findIndex(r => r.id === id);
+        if (idx !== -1) allRecords[idx] = data.inquiry;
+        renderDashboard();
+      }
+    }
+
+    async function deleteRecord(id) {
+      const res = await fetch(`/api/inquiries/${id}`, {
+        method: 'DELETE',
+        headers: { 'x-admin-key': adminKey }
+      });
+      if (res.ok) {
+        allRecords = allRecords.filter(r => r.id !== id);
+        renderDashboard();
+      }
+    }
+
+    if (adminKey) {
+      loginAdmin();
+    }
+  </script>
+</body>
+</html>

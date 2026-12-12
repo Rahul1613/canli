@@ -1,0 +1,12 @@
+{
+  "name": "canli-web",
+  "version": "1.0.0",
+  "description": "CANLI — Multi-Venture Parent Company, SafeGuard & 25% Partner Platform",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

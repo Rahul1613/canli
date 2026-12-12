@@ -1,0 +1,452 @@
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+// Load .env file if present (zero dependencies)
+function loadEnvFile() {
+  const envPath = path.join(__dirname, '.env');
+  if (!fs.existsSync(envPath)) return;
+  const lines = fs.readFileSync(envPath, 'utf8').split(/\r?\n/);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eqIdx = trimmed.indexOf('=');
+    if (eqIdx === -1) continue;
+    const key = trimmed.slice(0, eqIdx).trim();
+    const val = trimmed.slice(eqIdx + 1).trim().replace(/^['"]|['"]$/g, '');
+    if (!(key in process.env)) {
+      process.env[key] = val;
+    }
+  }
+}
+
+loadEnvFile();
+
+const PORT = Number(process.env.PORT) || 3000;
+const ADMIN_KEY = process.env.ADMIN_KEY || 'nexacraft-admin';
+const SUPABASE_URL = (process.env.SUPABASE_URL || '').replace(/\/+$/, '');
+const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+const USE_SUPABASE = Boolean(
+  SUPABASE_URL &&
+    SUPABASE_KEY &&
+    !SUPABASE_URL.includes('your-project-id') &&
+    !SUPABASE_KEY.includes('your-service-role')
+);
+
+const DATA_DIR = path.join(__dirname, 'data');
+const DB_FILE = path.join(DATA_DIR, 'db.json');
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.svg': 'image/svg+xml',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.ico': 'image/x-icon'
+};
+
+// Local JSON fallback helpers
+function ensureDb() {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  if (!fs.existsSync(DB_FILE)) {
+    const initialData = {
+      inquiries: []
+    };
+    fs.writeFileSync(DB_FILE, JSON.stringify(initialData, null, 2));
+  }
+}
+
+function readDb() {
+  ensureDb();
+  return JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+}
+
+function writeDb(data) {
+  ensureDb();
+  const tmpFile = DB_FILE + '.tmp';
+  fs.writeFileSync(tmpFile, JSON.stringify(data, null, 2));
+  fs.renameSync(tmpFile, DB_FILE);
+}
+
+// Supabase REST Helpers
+function mapRowToInquiry(row) {
+  return {
+    id: row.id,
+    type: row.type,
+    name: row.name,
+    phone: row.phone,
+    email: row.email,
+    selection: row.selection || '',
+    domain: row.domain || '',
+    notes: row.notes || '',
+    referralCode: row.referral_code || '',
+    referredBy: row.referred_by || '',
+    dealAmount: Number(row.deal_amount) || 0,
+    commissionAmount: Number(row.commission_amount) || 0,
+    status: row.status || 'New',
+    createdAt: row.created_at
+  };
+}
+
+async function supabaseFetch(endpoint, options = {}) {
+  const authHeaders = {
+    apikey: SUPABASE_KEY,
+    'Content-Type': 'application/json'
+  };
+  if (SUPABASE_KEY.startsWith('eyJ')) {
+    authHeaders.Authorization = `Bearer ${SUPABASE_KEY}`;
+  }
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/${endpoint}`, {
+    ...options,
+    headers: {
+      ...authHeaders,
+      ...(options.headers || {})
+    }
+  });
+  const text = await res.text();
+  let json = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    json = null;
+  }
+  if (!res.ok) {
+    const msg = (json && (json.message || json.error)) || `Supabase error (${res.status})`;
+    throw new Error(msg);
+  }
+  return json;
+}
+
+// Storage Abstraction (Supabase or Local JSON)
+const store = {
+  async listInquiries() {
+    if (USE_SUPABASE) {
+      const rows = await supabaseFetch('inquiries?select=*&order=created_at.desc');
+      return (rows || []).map(mapRowToInquiry);
+    }
+    return readDb().inquiries;
+  },
+
+  async createInquiry(record) {
+    if (USE_SUPABASE) {
+      const payload = {
+        id: record.id,
+        type: record.type,
+        name: record.name,
+        phone: record.phone,
+        email: record.email,
+        selection: record.selection,
+        domain: record.domain,
+        notes: record.notes,
+        referral_code: record.referralCode,
+        referred_by: record.referredBy,
+        deal_amount: record.dealAmount,
+        commission_amount: record.commissionAmount,
+        status: record.status,
+        created_at: record.createdAt
+      };
+      const rows = await supabaseFetch('inquiries', {
+        method: 'POST',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify(payload)
+      });
+      return mapRowToInquiry(rows[0]);
+    }
+    const db = readDb();
+    db.inquiries.unshift(record);
+    writeDb(db);
+    return record;
+  },
+
+  async getPartnerStats(code) {
+    if (USE_SUPABASE) {
+      const partners = await supabaseFetch(
+        `inquiries?type=eq.partner&referral_code=eq.${encodeURIComponent(code)}&select=*`
+      );
+      if (!partners || partners.length === 0) return null;
+      const partner = mapRowToInquiry(partners[0]);
+      const refRows = await supabaseFetch(
+        `inquiries?referred_by=eq.${encodeURIComponent(code)}&select=*&order=created_at.desc`
+      );
+      const referrals = (refRows || []).map(mapRowToInquiry);
+      return { partner, referrals };
+    }
+    const db = readDb();
+    const partner = db.inquiries.find(
+      (item) => item.type === 'partner' && item.referralCode === code
+    );
+    if (!partner) return null;
+    const referrals = db.inquiries.filter((item) => item.referredBy === code);
+    return { partner, referrals };
+  },
+
+  async updateInquiry(id, patch) {
+    if (USE_SUPABASE) {
+      const existing = await supabaseFetch(`inquiries?id=eq.${encodeURIComponent(id)}&select=*`);
+      if (!existing || existing.length === 0) return null;
+      const current = mapRowToInquiry(existing[0]);
+      const updateBody = {};
+      if (patch.status !== undefined) updateBody.status = String(patch.status);
+      if (patch.dealAmount !== undefined) {
+        const deal = Math.max(0, Number(patch.dealAmount) || 0);
+        updateBody.deal_amount = deal;
+        updateBody.commission_amount = current.referredBy ? Math.round(deal * 0.25) : 0;
+      }
+      const rows = await supabaseFetch(`inquiries?id=eq.${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify(updateBody)
+      });
+      return mapRowToInquiry(rows[0]);
+    }
+    const db = readDb();
+    const idx = db.inquiries.findIndex((i) => i.id === id);
+    if (idx === -1) return null;
+    if (patch.status !== undefined) db.inquiries[idx].status = String(patch.status);
+    if (patch.dealAmount !== undefined) {
+      const deal = Math.max(0, Number(patch.dealAmount) || 0);
+      db.inquiries[idx].dealAmount = deal;
+      db.inquiries[idx].commissionAmount = db.inquiries[idx].referredBy
+        ? Math.round(deal * 0.25)
+        : 0;
+    }
+    writeDb(db);
+    return db.inquiries[idx];
+  },
+
+  async deleteInquiry(id) {
+    if (USE_SUPABASE) {
+      const rows = await supabaseFetch(`inquiries?id=eq.${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { Prefer: 'return=representation' }
+      });
+      return rows && rows.length > 0;
+    }
+    const db = readDb();
+    const next = db.inquiries.filter((i) => i.id !== id);
+    if (next.length === db.inquiries.length) return false;
+    db.inquiries = next;
+    writeDb(db);
+    return true;
+  }
+};
+
+function sendJson(res, statusCode, payload) {
+  res.writeHead(statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(payload));
+}
+
+function parseBody(req) {
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    req.on('data', (chunk) => {
+      raw += chunk;
+      if (raw.length > 1e6) reject(new Error('Payload too large'));
+    });
+    req.on('end', () => {
+      if (!raw) return resolve({});
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        reject(new Error('Invalid JSON'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function generateId() {
+  return 'NX-' + Math.floor(1000 + Math.random() * 9000);
+}
+
+function generateReferralCode(name) {
+  const clean =
+    (name || 'PARTNER')
+      .replace(/[^a-zA-Z]/g, '')
+      .toUpperCase()
+      .slice(0, 6) || 'USER';
+  const suffix = crypto.randomInt(10, 99);
+  return `NX-${clean}${suffix}`;
+}
+
+function isAdminAuthorized(req, urlObj) {
+  const headerKey = req.headers['x-admin-key'];
+  const queryKey = urlObj.searchParams.get('key');
+  return headerKey === ADMIN_KEY || queryKey === ADMIN_KEY;
+}
+
+const server = http.createServer(async (req, res) => {
+  const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  const pathname = urlObj.pathname;
+
+  // API Routes
+  if (pathname === '/api/health' && req.method === 'GET') {
+    return sendJson(res, 200, {
+      ok: true,
+      service: 'NexaCraft API',
+      storage: USE_SUPABASE ? 'supabase' : 'local-json'
+    });
+  }
+
+  if (pathname === '/api/inquiries' && req.method === 'POST') {
+    try {
+      const body = await parseBody(req);
+      const name = String(body.name || '').trim();
+      const phone = String(body.phone || '').trim();
+      const email = String(body.email || '').trim();
+      const type = ['service', 'internship', 'partner'].includes(body.type)
+        ? body.type
+        : 'service';
+      const selection = String(body.selection || '').trim();
+      const domain = String(body.domain || '').trim();
+      const notes = String(body.notes || '').trim();
+      const referredBy = String(body.referredBy || '').trim().toUpperCase();
+
+      if (!name || !phone || !email) {
+        return sendJson(res, 400, { error: 'Name, phone, and email are required.' });
+      }
+
+      const record = {
+        id: generateId(),
+        type,
+        name,
+        phone,
+        email,
+        selection,
+        domain,
+        notes,
+        referralCode: type === 'partner' ? generateReferralCode(name) : '',
+        referredBy,
+        dealAmount: 0,
+        commissionAmount: 0,
+        status: type === 'partner' ? 'Active' : 'New',
+        createdAt: new Date().toISOString()
+      };
+
+      const saved = await store.createInquiry(record);
+      return sendJson(res, 201, { ok: true, inquiry: saved });
+    } catch (err) {
+      return sendJson(res, 500, { error: err.message || 'Server error' });
+    }
+  }
+
+  if (pathname === '/api/partner-stats' && req.method === 'GET') {
+    const code = (urlObj.searchParams.get('code') || '').trim().toUpperCase();
+    if (!code) {
+      return sendJson(res, 400, { error: 'Referral code is required.' });
+    }
+    try {
+      const data = await store.getPartnerStats(code);
+      if (!data) {
+        return sendJson(res, 404, { error: 'Partner code not found.' });
+      }
+      const totalEarnings = data.referrals.reduce(
+        (sum, r) => sum + (Number(r.commissionAmount) || 0),
+        0
+      );
+      return sendJson(res, 200, {
+        ok: true,
+        partnerName: data.partner.name,
+        referralCode: data.partner.referralCode,
+        referralCount: data.referrals.length,
+        totalEarnings,
+        referrals: data.referrals.map((r) => ({
+          id: r.id,
+          name: r.name,
+          type: r.type,
+          selection: r.selection,
+          status: r.status,
+          dealAmount: r.dealAmount,
+          commissionAmount: r.commissionAmount,
+          createdAt: r.createdAt
+        }))
+      });
+    } catch (err) {
+      return sendJson(res, 500, { error: err.message });
+    }
+  }
+
+  if (pathname === '/api/inquiries' && req.method === 'GET') {
+    if (!isAdminAuthorized(req, urlObj)) {
+      return sendJson(res, 401, { error: 'Unauthorized' });
+    }
+    try {
+      const inquiries = await store.listInquiries();
+      return sendJson(res, 200, { ok: true, inquiries });
+    } catch (err) {
+      return sendJson(res, 500, { error: err.message });
+    }
+  }
+
+  if (pathname.startsWith('/api/inquiries/') && req.method === 'PATCH') {
+    if (!isAdminAuthorized(req, urlObj)) {
+      return sendJson(res, 401, { error: 'Unauthorized' });
+    }
+    const id = pathname.split('/').pop();
+    try {
+      const body = await parseBody(req);
+      const updated = await store.updateInquiry(id, body);
+      if (!updated) return sendJson(res, 404, { error: 'Record not found' });
+      return sendJson(res, 200, { ok: true, inquiry: updated });
+    } catch (err) {
+      return sendJson(res, 400, { error: err.message });
+    }
+  }
+
+  if (pathname.startsWith('/api/inquiries/') && req.method === 'DELETE') {
+    if (!isAdminAuthorized(req, urlObj)) {
+      return sendJson(res, 401, { error: 'Unauthorized' });
+    }
+    const id = pathname.split('/').pop();
+    try {
+      const deleted = await store.deleteInquiry(id);
+      if (!deleted) return sendJson(res, 404, { error: 'Record not found' });
+      return sendJson(res, 200, { ok: true });
+    } catch (err) {
+      return sendJson(res, 500, { error: err.message });
+    }
+  }
+
+  // Static File Serving
+  let safePath = pathname === '/' ? '/index.html' : pathname;
+  safePath = path.normalize(safePath).replace(/^(\.\.[/\\])+/, '');
+  const filePath = path.join(__dirname, safePath);
+
+  if (
+    !filePath.startsWith(__dirname) ||
+    filePath.includes(`${path.sep}data${path.sep}`) ||
+    path.basename(filePath).startsWith('.env')
+  ) {
+    res.writeHead(403);
+    return res.end('Forbidden');
+  }
+
+  fs.readFile(filePath, (err, content) => {
+    if (err) {
+      res.writeHead(err.code === 'ENOENT' ? 404 : 500);
+      return res.end(err.code === 'ENOENT' ? 'Not Found' : 'Server Error');
+    }
+    const ext = path.extname(filePath).toLowerCase();
+    res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+    res.end(content);
+  });
+});
+
+if (!USE_SUPABASE) {
+  ensureDb();
+}
+
+server.listen(PORT, () => {
+  console.log(
+    `NexaCraft server running at http://localhost:${PORT} (storage: ${
+      USE_SUPABASE ? 'Supabase' : 'Local JSON fallback'
+    })`
+  );
+});
