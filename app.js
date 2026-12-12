@@ -271,6 +271,24 @@ async function handleFormSubmit(e) {
     if (res.ok && data.inquiry) {
       savedRecord = data.inquiry;
     }
+
+    // Send free email notification directly from client browser via Web3Forms
+    fetch('https://api.web3forms.com/submit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        access_key: '4cfd6dba-754c-418e-959e-78124ede27be',
+        subject: `[CANLI ${savedRecord ? savedRecord.id : 'NEW'}] ${type.toUpperCase()}: ${name}`,
+        from_name: 'CANLI Website',
+        name,
+        email,
+        phone,
+        selection: apiSelection,
+        domain: type === 'internship' ? activeDomain : '—',
+        referred_by: referredBy || '—',
+        message: notes || 'No additional notes'
+      })
+    }).catch(() => {});
   } catch (err) {
     console.error('Backend save error:', err);
   } finally {
