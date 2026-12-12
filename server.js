@@ -652,31 +652,66 @@ const server = http.createServer(async (req, res) => {
     return res.end('Forbidden');
   }
 
-  fs.readFile(filePath, (err, content) => {
-    if (err) {
-      res.writeHead(err.code === 'ENOENT' ? 404 : 500);
-      return res.end(err.code === 'ENOENT' ? 'Not Found' : 'Server Error');
+  fs.stat(filePath, (statErr, stats) => {
+    if (statErr || !stats.isFile()) {
+      res.writeHead(404);
+      return res.end('Not Found');
     }
+
     const ext = path.extname(filePath).toLowerCase();
     const contentType = MIME_TYPES[ext] || 'application/octet-stream';
-    const headers = { 'Content-Type': contentType };
+    const headers = {
+      'Content-Type': contentType,
+      'Accept-Ranges': 'bytes'
+    };
 
     if (pathname.startsWith('/assets/')) {
       headers['Cache-Control'] = 'public, max-age=604800';
     }
 
-    const compressible = ['.html', '.css', '.js', '.json', '.svg'].includes(ext);
-    const acceptEnc = req.headers['accept-encoding'] || '';
-    if (compressible && acceptEnc.includes('gzip')) {
-      headers['Content-Encoding'] = 'gzip';
-      res.writeHead(200, headers);
-      return zlib.gzip(content, (zErr, compressed) => {
-        res.end(zErr ? content : compressed);
-      });
+    // Handle HTTP Range requests (206 Partial Content) for MP4/WebM streaming on Safari/Chrome/Cloudflare
+    const range = req.headers.range;
+    if (range && (ext === '.mp4' || ext === '.webm')) {
+      const total = stats.size;
+      const parts = range.replace(/bytes=/, '').split('-');
+      const start = parseInt(parts[0], 10);
+      const end = parts[1] ? parseInt(parts[1], 10) : total - 1;
+      if (isNaN(start) || start >= total || end >= total || start > end) {
+        res.writeHead(416, { 'Content-Range': `bytes */${total}` });
+        return res.end();
+      }
+      const chunkSize = end - start + 1;
+      headers['Content-Range'] = `bytes ${start}-${end}/${total}`;
+      headers['Content-Length'] = chunkSize;
+      res.writeHead(206, headers);
+      return fs.createReadStream(filePath, { start, end }).pipe(res);
     }
 
-    res.writeHead(200, headers);
-    res.end(content);
+    if (ext === '.mp4' || ext === '.webm') {
+      headers['Content-Length'] = stats.size;
+      res.writeHead(200, headers);
+      return fs.createReadStream(filePath).pipe(res);
+    }
+
+    fs.readFile(filePath, (err, content) => {
+      if (err) {
+        res.writeHead(500);
+        return res.end('Server Error');
+      }
+      const compressible = ['.html', '.css', '.js', '.json', '.svg'].includes(ext);
+      const acceptEnc = req.headers['accept-encoding'] || '';
+      if (compressible && acceptEnc.includes('gzip')) {
+        headers['Content-Encoding'] = 'gzip';
+        res.writeHead(200, headers);
+        return zlib.gzip(content, (zErr, compressed) => {
+          res.end(zErr ? content : compressed);
+        });
+      }
+
+      headers['Content-Length'] = content.length;
+      res.writeHead(200, headers);
+      res.end(content);
+    });
   });
 });
 

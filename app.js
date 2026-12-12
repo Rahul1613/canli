@@ -385,7 +385,7 @@ async function lookupPartnerStats() {
   }
 }
 
-// Smooth Scroll Reveal Animations
+// Smooth Scroll Reveal Animations (with safe fallback so nothing ever stays hidden)
 const revealEls = document.querySelectorAll('.reveal');
 if ('IntersectionObserver' in window) {
   const observer = new IntersectionObserver(
@@ -397,9 +397,12 @@ if ('IntersectionObserver' in window) {
         }
       });
     },
-    { threshold: 0.1 }
+    { threshold: 0.01, rootMargin: '0px 0px 120px 0px' }
   );
   revealEls.forEach((el) => observer.observe(el));
+  setTimeout(() => {
+    revealEls.forEach((el) => el.classList.add('visible'));
+  }, 900);
 } else {
   revealEls.forEach((el) => el.classList.add('visible'));
 }
