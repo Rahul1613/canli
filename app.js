@@ -339,7 +339,7 @@ async function lookupPartnerStats() {
   const code = input.value.trim().toUpperCase();
   if (!code) {
     resultEl.className = 'lookup-result error';
-    resultEl.textContent = 'Please enter a partner code (e.g. NX-ROHAN50).';
+    resultEl.textContent = 'Please enter your partner code (e.g. NX-YOURCODE).';
     resultEl.hidden = false;
     return;
   }
