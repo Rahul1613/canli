@@ -4,6 +4,7 @@ const tls = require('tls');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const zlib = require('zlib');
 
 // Load .env file if present (zero dependencies)
 function loadEnvFile() {
@@ -477,6 +478,36 @@ async function sendEmailNotification(record) {
 const server = http.createServer(async (req, res) => {
   const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   const pathname = urlObj.pathname;
+  const proto = req.headers['x-forwarded-proto'] || 'http';
+  const baseUrl = `${proto}://${req.headers.host || 'localhost:' + PORT}`;
+
+  // Dynamic SEO routes
+  if (pathname === '/robots.txt' && req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    return res.end(
+      `User-agent: *\nAllow: /\nDisallow: /admin.html\nDisallow: /api/\n\nSitemap: ${baseUrl}/sitemap.xml\n`
+    );
+  }
+
+  if (pathname === '/sitemap.xml' && req.method === 'GET') {
+    const today = new Date().toISOString().split('T')[0];
+    res.writeHead(200, { 'Content-Type': 'application/xml; charset=utf-8' });
+    return res.end(`<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>${baseUrl}/</loc>
+    <lastmod>${today}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>1.0</priority>
+  </url>
+  <url>
+    <loc>${baseUrl}/internships.html</loc>
+    <lastmod>${today}</lastmod>
+    <changefreq>weekly</lastmod>
+    <priority>0.9</priority>
+  </url>
+</urlset>`);
+  }
 
   // API Routes
   if (pathname === '/api/health' && req.method === 'GET') {
@@ -627,7 +658,24 @@ const server = http.createServer(async (req, res) => {
       return res.end(err.code === 'ENOENT' ? 'Not Found' : 'Server Error');
     }
     const ext = path.extname(filePath).toLowerCase();
-    res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+    const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+    const headers = { 'Content-Type': contentType };
+
+    if (pathname.startsWith('/assets/')) {
+      headers['Cache-Control'] = 'public, max-age=604800';
+    }
+
+    const compressible = ['.html', '.css', '.js', '.json', '.svg'].includes(ext);
+    const acceptEnc = req.headers['accept-encoding'] || '';
+    if (compressible && acceptEnc.includes('gzip')) {
+      headers['Content-Encoding'] = 'gzip';
+      res.writeHead(200, headers);
+      return zlib.gzip(content, (zErr, compressed) => {
+        res.end(zErr ? content : compressed);
+      });
+    }
+
+    res.writeHead(200, headers);
     res.end(content);
   });
 });
