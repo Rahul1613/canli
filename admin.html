@@ -231,7 +231,16 @@
         headers: { 'x-admin-key': key }
       });
       if (!res.ok) {
-        err.textContent = 'Invalid admin key.';
+        let msg = 'Invalid admin key.';
+        if (res.status !== 401) {
+          try {
+            const errData = await res.json();
+            msg = errData.error || `Server error (${res.status})`;
+          } catch {
+            msg = `Server error (${res.status})`;
+          }
+        }
+        err.textContent = msg;
         err.style.display = 'block';
         return;
       }
